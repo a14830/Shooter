@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<title>Top-Down Shooter</title>
+<style>
+  body { margin:0; background:#1b1b1b; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:100vh; font-family:Segoe UI,Arial,sans-serif; color:#fff; }
+  canvas { background:#27ae60; border:3px solid #fff; max-width:100%; height:auto; }
+  p { margin:8px; opacity:.8; }
+</style>
+</head>
+<body>
+<canvas id="game" width="1000" height="700"></canvas>
+<p>WASD / setas: mover &nbsp;|&nbsp; Espaço: disparar &nbsp;|&nbsp; R: reiniciar</p>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+const W = canvas.width, H = canvas.height;
+const PLAYER = 56, ZOMBIE = 56, PICKUP = 32;
+
+// ---- imagens ----
+const names = ['ammo','death','mu','md','ml','mr','ru','rd','rl','rr'];
+const img = {};
+let loaded = 0;
+names.forEach(n => {
+  const i = new Image();
+  i.onload = () => { if (++loaded === names.length) start(); };
+  i.src = 'Images/' + n + '.png';
+  img[n] = i;
+});
+
+// ---- estado ----
+let px, py, facing, health, ammo, score, spawnTimer, spawnDelay, gameOver;
+let bullets, zombies, pickups, blood;
+const keys = {};
+const speed = 5;
+
+function reset() {
+  px = W/2 - PLAYER/2; py = H/2 - PLAYER/2;
+  facing = 'down'; health = 100; ammo = 10; score = 0;
+  spawnTimer = 0; spawnDelay = 80; gameOver = false;
+  bullets = []; zombies = []; pickups = []; blood = [];
+  for (const k in keys) keys[k] = false;
+}
+
+// ---- teclado ----
+const dirKeys = {
+  KeyA:'left', ArrowLeft:'left', KeyD:'right', ArrowRight:'right',
+  KeyW:'up', ArrowUp:'up', KeyS:'down', ArrowDown:'down'
+};
+addEventListener('keydown', e => {
+  if (e.code in dirKeys || e.code === 'Space') e.preventDefault();
+  if (gameOver && e.code === 'KeyR') { reset(); return; }
+  if (e.code in dirKeys) { keys[dirKeys[e.code]] = true; facing = dirKeys[e.code]; }
+  if (e.code === 'Space' && !gameOver && !e.repeat) shoot();
+});
+addEventListener('keyup', e => {
+  if (e.code in dirKeys) keys[dirKeys[e.code]] = false;
+});
+
+function shoot() {
+  if (ammo <= 0) return;
+  ammo--;
+  const v = { up:[0,-1], down:[0,1], left:[-1,0], right:[1,0] }[facing];
+  bullets.push({
+    x: px + PLAYER/2 + v[0]*30, y: py + PLAYER/2 + v[1]*30,
+    dx: v[0]*14, dy: v[1]*14
+  });
+}
+
+function spawnZombie() {
+  let x, y;
+  switch (Math.floor(Math.random()*4)) {
+    case 0: x = -ZOMBIE; y = Math.random()*H; break;
+    case 1: x = W; y = Math.random()*H; break;
+    case 2: x = Math.random()*W; y = -ZOMBIE; break;
+    default: x = Math.random()*W; y = H;
+  }
+  zombies.push({ x, y, speed: 1.5 + Math.random()*1.5, sprite: 'rd' });
+}
+
+const hit = (ax,ay,aw,ah,bx,by,bw,bh) => ax<bx+bw && ax+aw>bx && ay<by+bh && ay+ah>by;
+
+// ---- atualização ----
+function update() {
+  if (gameOver) return;
+
+  if (keys.left && px > 0) px -= speed;
+  if (keys.right && px < W - PLAYER) px += speed;
+  if (keys.up && py > 0) py -= speed;
+  if (keys.down && py < H - PLAYER) py += speed;
+
+  if (++spawnTimer >= spawnDelay) {
+    spawnTimer = 0; spawnZombie();
+    if (spawnDelay > 25) spawnDelay--;
+  }
+
+  for (let i = bullets.length-1; i >= 0; i--) {
+    const b = bullets[i];
+    b.x += b.dx; b.y += b.dy;
+    if (b.x < 0 || b.y < 0 || b.x > W || b.y > H) { bullets.splice(i,1); continue; }
+    for (let j = zombies.length-1; j >= 0; j--) {
+      const z = zombies[j];
+      if (b.x > z.x && b.x < z.x+ZOMBIE && b.y > z.y && b.y < z.y+ZOMBIE) {
+        blood.push({ x: z.x, y: z.y });
+        if (blood.length > 40) blood.shift();
+        if (Math.random() < 0.25) pickups.push({ x: z.x+10, y: z.y+10 });
+        zombies.splice(j,1); bullets.splice(i,1);
+        score++;
+        break;
+      }
+    }
+  }
+
+  for (const z of zombies) {
+    const dx = px - z.x, dy = py - z.y;
+    if (Math.abs(dx) > Math.abs(dy)) { z.x += Math.sign(dx)*z.speed; z.sprite = dx > 0 ? 'rr' : 'rl'; }
+    else { z.y += Math.sign(dy)*z.speed; z.sprite = dy > 0 ? 'rd' : 'ru'; }
+    if (hit(px+8,py+8,PLAYER-16,PLAYER-16, z.x+8,z.y+8,ZOMBIE-16,ZOMBIE-16)) health -= 0.4;
+  }
+
+  for (let i = pickups.length-1; i >= 0; i--) {
+    const p = pickups[i];
+    if (hit(px+8,py+8,PLAYER-16,PLAYER-16, p.x,p.y,PICKUP,PICKUP)) { ammo += 5; pickups.splice(i,1); }
+  }
+
+  if (health <= 0) { health = 0; gameOver = true; }
+}
+
+// ---- desenho ----
+function draw() {
+  ctx.fillStyle = '#27ae60'; ctx.fillRect(0,0,W,H);
+
+  blood.forEach(b => ctx.drawImage(img.death, b.x, b.y, ZOMBIE, ZOMBIE));
+  pickups.forEach(p => ctx.drawImage(img.ammo, p.x, p.y, PICKUP, PICKUP));
+  zombies.forEach(z => ctx.drawImage(img[z.sprite], z.x, z.y, ZOMBIE, ZOMBIE));
+  if (!gameOver) {
+    const key = { up:'mu', down:'md', left:'ml', right:'mr' }[facing];
+    ctx.drawImage(img[key], px, py, PLAYER, PLAYER);
+  }
+
+  ctx.fillStyle = 'gold';
+  bullets.forEach(b => { ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, Math.PI*2); ctx.fill(); });
+
+  // HUD
+  ctx.fillStyle = '#8b0000'; ctx.fillRect(10,10,200,20);
+  ctx.fillStyle = '#32cd32'; ctx.fillRect(10,10,health*2,20);
+  ctx.strokeStyle = '#fff'; ctx.strokeRect(10,10,200,20);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 18px Segoe UI, Arial';
+  ctx.textAlign = 'left';
+  ctx.fillText('Munição: ' + ammo, 10, 56);
+  ctx.fillText('Pontos: ' + score, 10, 82);
+
+  if (gameOver) {
+    ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+    ctx.font = 'bold 56px Segoe UI, Arial';
+    ctx.fillText('GAME OVER', W/2, H/2 - 30);
+    ctx.font = 'bold 28px Segoe UI, Arial';
+    ctx.fillText('Pontos: ' + score, W/2, H/2 + 20);
+    ctx.fillText('Prime R para reiniciar', W/2, H/2 + 60);
+  }
+}
+
+function start() {
+  reset();
+  setInterval(() => { update(); draw(); }, 20);
+}
+</script>
+</body>
+</html>
